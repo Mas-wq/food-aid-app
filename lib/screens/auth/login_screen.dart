@@ -339,7 +339,7 @@ class _LoginScreenState extends State<LoginScreen>
         ),
         const SizedBox(height: 14),
         SizedBox(
-          height: 84,
+          height: 96,
           child: _RoleCard(
             icon: Icons.verified_user_rounded,
             label: 'Administrator',
