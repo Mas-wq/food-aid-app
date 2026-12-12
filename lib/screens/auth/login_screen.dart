@@ -695,7 +695,7 @@ class _RoleCard extends StatelessWidget {
         child: Container(
           padding: EdgeInsets.symmetric(
             horizontal: compact ? 16 : 15,
-            vertical: compact ? 13 : 16,
+            vertical: compact ? 8 : 16,
           ),
           decoration: BoxDecoration(
             borderRadius: radius,
