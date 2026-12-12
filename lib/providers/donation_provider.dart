@@ -121,6 +121,12 @@ class DonationProvider extends ChangeNotifier {
   Future<String> createDonation(DonationModel donation) =>
       _apiService.createDonation(donation);
 
+  Future<void> approveDonation(String donationId) =>
+      _apiService.approveDonation(donationId);
+
+  Future<void> rejectDonation(String donationId, {String reason = ''}) =>
+      _apiService.rejectDonation(donationId, reason: reason);
+
   @override
   void dispose() {
     _donationsSub?.cancel();

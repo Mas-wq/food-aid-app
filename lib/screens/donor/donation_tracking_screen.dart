@@ -106,6 +106,16 @@ class _DonationTrackingScreenState extends State<DonationTrackingScreen> {
                               'Deliver directly to ${donation.ngoName ?? 'the matched NGO'} · ${donation.deliveryAddress}',
                             ),
                           ],
+                          if (donation.deliveryAt != null) ...[
+                            AppSpacing.verticalSm,
+                            _infoRow(
+                              Icons.event_available_outlined,
+                              'Planned delivery · ' +
+                                  DateFormat(
+                                    'MMM d, yyyy · h:mm a',
+                                  ).format(donation.deliveryAt!),
+                            ),
+                          ],
                           AppSpacing.verticalSm,
                           _infoRow(
                             Icons.calendar_today_outlined,
@@ -119,6 +129,20 @@ class _DonationTrackingScreenState extends State<DonationTrackingScreen> {
                   ),
                   AppSpacing.verticalMd,
                   StatusTracker(currentStatus: donation.status),
+                  if (donation.isAwaitingNgoApproval) ...[
+                    AppSpacing.verticalMd,
+                    Card(
+                      child: Padding(
+                        padding: AppSpacing.cardPadding,
+                        child: Text(
+                          'Your offer is with ' +
+                              (donation.ngoName ?? 'the selected NGO') +
+                              '. The NGO must approve it before you deliver the food.',
+                          style: AppTextStyles.bodyMedium,
+                        ),
+                      ),
+                    ),
+                  ],
                   if (canConfirm) ...[
                     AppSpacing.verticalMd,
                     Card(

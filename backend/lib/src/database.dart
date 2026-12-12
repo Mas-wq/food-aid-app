@@ -36,6 +36,7 @@ class FoodAidDatabase {
       "TEXT NOT NULL DEFAULT 'any'",
     );
     _ensureColumn(db, 'notifications', 'emergency_request_id', 'TEXT');
+    _ensureColumn(db, 'donations', 'delivery_at', 'TEXT');
     return FoodAidDatabase._(db, resolvedPath);
   }
 

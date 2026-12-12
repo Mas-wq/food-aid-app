@@ -7,6 +7,8 @@ import '../../config/theme/app_text_styles.dart';
 import '../../models/donation_model.dart';
 import '../../models/emergency_request_model.dart';
 import '../../models/notification_model.dart';
+import '../../models/user_model.dart';
+import '../../services/location_service.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/donation_provider.dart';
 import '../../providers/emergency_provider.dart';
@@ -131,7 +133,7 @@ class _DonorDashboardState extends State<DonorDashboard> {
       }
       if (!mounted || !shouldDonate) return;
       if (request == null) {
-        setState(() => _currentIndex = 2);
+        setState(() => _currentIndex = 3);
       } else {
         context.push('/donor/create', extra: request);
       }
@@ -166,6 +168,7 @@ class _DonorDashboardState extends State<DonorDashboard> {
             IndexedStack(
               index: _currentIndex,
               children: const [
+                _NgoDirectoryTab(),
                 _OverviewTab(),
                 _MyDonationsTab(),
                 _DonorEmergencyRequestsTab(),
@@ -177,9 +180,9 @@ class _DonorDashboardState extends State<DonorDashboard> {
         ),
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => context.push('/donor/create'),
+        onPressed: () => setState(() => _currentIndex = 0),
         icon: const Icon(Icons.add),
-        label: const Text('Donate'),
+        label: const Text('Choose NGO'),
         backgroundColor: AppColors.primary,
         foregroundColor: Colors.white,
       ),
@@ -187,6 +190,11 @@ class _DonorDashboardState extends State<DonorDashboard> {
         currentIndex: _currentIndex,
         onTap: (i) => setState(() => _currentIndex = i),
         items: const [
+          AppBottomNavItem(
+            icon: Icons.apartment_outlined,
+            activeIcon: Icons.apartment_rounded,
+            label: 'NGOs',
+          ),
           AppBottomNavItem(
             icon: Icons.space_dashboard_outlined,
             activeIcon: Icons.space_dashboard_rounded,
@@ -200,12 +208,178 @@ class _DonorDashboardState extends State<DonorDashboard> {
           AppBottomNavItem(
             icon: Icons.campaign_outlined,
             activeIcon: Icons.campaign_rounded,
-            label: 'NGO Requests',
+            label: 'Requests',
           ),
         ],
       ),
     );
   }
+}
+
+class _NgoDirectoryTab extends StatefulWidget {
+  const _NgoDirectoryTab();
+
+  @override
+  State<_NgoDirectoryTab> createState() => _NgoDirectoryTabState();
+}
+
+class _NgoDirectoryTabState extends State<_NgoDirectoryTab> {
+  late final Stream<List<UserModel>> _ngosStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _ngosStream = context.read<ApiService>().getApprovedNgos();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final donorLocation = context.watch<AuthProvider>().user?.location;
+    return StreamBuilder<List<UserModel>>(
+      stream: _ngosStream,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting &&
+            !snapshot.hasData) {
+          return const Center(child: AppLoader());
+        }
+        if (snapshot.hasError) {
+          return EmptyState(
+            icon: Icons.cloud_off_outlined,
+            title: 'Could not load associations',
+            message: snapshot.error.toString(),
+          );
+        }
+        final ngos = [...?snapshot.data];
+        final locations = LocationService();
+        ngos.sort((a, b) {
+          if (donorLocation == null) {
+            return _ngoName(a).compareTo(_ngoName(b));
+          }
+          final aDistance = a.location == null
+              ? double.infinity
+              : locations.distanceBetween(donorLocation, a.location!);
+          final bDistance = b.location == null
+              ? double.infinity
+              : locations.distanceBetween(donorLocation, b.location!);
+          return aDistance.compareTo(bDistance);
+        });
+
+        return ListView(
+          padding: const EdgeInsets.all(AppSpacing.md),
+          children: [
+            AppCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Choose an NGO', style: AppTextStyles.titleLarge),
+                  const SizedBox(height: AppSpacing.xs),
+                  Text(
+                    'Closest associations appear first, but you can choose any NGO. Distance is approximate from your saved location.',
+                    style: AppTextStyles.bodySmall,
+                  ),
+                  if (donorLocation == null) ...[
+                    const SizedBox(height: AppSpacing.sm),
+                    TextButton.icon(
+                      onPressed: () => context.push('/profile'),
+                      icon: const Icon(Icons.add_location_alt_outlined),
+                      label: const Text('Add your location to see distances'),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (ngos.isEmpty)
+              const Padding(
+                padding: EdgeInsets.only(top: AppSpacing.xl),
+                child: EmptyState(
+                  icon: Icons.apartment_outlined,
+                  title: 'No approved NGOs yet',
+                  message: 'Approved associations will appear here.',
+                ),
+              )
+            else
+              ...ngos.map((ngo) {
+                final distance = donorLocation == null || ngo.location == null
+                    ? null
+                    : locations.distanceBetween(donorLocation, ngo.location!);
+                return AppCard(
+                  margin: const EdgeInsets.only(top: AppSpacing.md),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const CircleAvatar(
+                            backgroundColor: AppColors.primarySoft,
+                            child: Icon(
+                              Icons.apartment_rounded,
+                              color: AppColors.primary,
+                            ),
+                          ),
+                          const SizedBox(width: AppSpacing.sm),
+                          Expanded(
+                            child: Text(
+                              _ngoName(ngo),
+                              style: AppTextStyles.titleMedium,
+                            ),
+                          ),
+                          if (distance != null)
+                            Text(
+                              distance.toStringAsFixed(1) + ' km',
+                              style: AppTextStyles.bodySmall.copyWith(
+                                color: AppColors.primary,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                        ],
+                      ),
+                      if (ngo.address?.isNotEmpty == true) ...[
+                        const SizedBox(height: AppSpacing.sm),
+                        Text(ngo.address!, style: AppTextStyles.bodySmall),
+                      ],
+                      if (donorLocation != null && ngo.location == null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: AppSpacing.xs),
+                          child: Text(
+                            'Distance unavailable (NGO location not set)',
+                            style: AppTextStyles.caption.copyWith(
+                              color: AppColors.textHint,
+                            ),
+                          ),
+                        ),
+                      if (ngo.organizationDescription?.isNotEmpty == true) ...[
+                        const SizedBox(height: AppSpacing.sm),
+                        Text(
+                          ngo.organizationDescription!,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTextStyles.bodySmall,
+                        ),
+                      ],
+                      const SizedBox(height: AppSpacing.md),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.icon(
+                          onPressed: () =>
+                              context.push('/donor/create', extra: ngo),
+                          icon: const Icon(Icons.volunteer_activism_rounded),
+                          label: const Text('Donate to this NGO'),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+          ],
+        );
+      },
+    );
+  }
+
+  String _ngoName(UserModel ngo) =>
+      (ngo.organizationName?.trim().isNotEmpty == true)
+      ? ngo.organizationName!.trim()
+      : ngo.name;
 }
 
 class _OverviewTab extends StatelessWidget {
@@ -411,7 +585,9 @@ class _DonationTile extends StatelessWidget {
             ),
             const SizedBox(height: AppSpacing.xs),
             StatusBadge(
-              status: _shortStatusLabel(donation.status),
+              status: donation.isAwaitingNgoApproval
+                  ? 'Awaiting approval'
+                  : _shortStatusLabel(donation.status),
               type: _statusType(donation.status),
             ),
           ],

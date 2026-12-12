@@ -162,6 +162,11 @@ class ApiService {
     return _asMap(response['user']);
   }
 
+  Stream<List<UserModel>> getApprovedNgos() => _watch(() async {
+    final response = await _request('GET', '/ngos');
+    return _maps(response['ngos']).map(UserModel.fromJson).toList();
+  });
+
   Stream<List<DonationModel>> getDonationsByDonor(String donorId) =>
       _watch(() async {
         final response = await _request('GET', '/donations');
@@ -192,6 +197,18 @@ class ApiService {
       body: donation.toMap(),
     );
     return _asMap(response['donation'])['id'].toString();
+  }
+
+  Future<void> approveDonation(String donationId) async {
+    await _request('POST', '/donations/$donationId/approve');
+  }
+
+  Future<void> rejectDonation(String donationId, {String reason = ''}) async {
+    await _request(
+      'POST',
+      '/donations/$donationId/reject',
+      body: {'reason': reason},
+    );
   }
 
   Stream<List<EmergencyRequestModel>> getEmergencyRequestsByNgo(String ngoId) =>

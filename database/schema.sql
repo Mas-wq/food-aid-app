@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS donations (
     delivery_address TEXT,
     delivery_latitude REAL,
     delivery_longitude REAL,
+    delivery_at TEXT,
     expiry_date TEXT NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,

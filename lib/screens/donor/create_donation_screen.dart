@@ -6,15 +6,21 @@ import '../../config/theme/app_spacing.dart';
 import '../../models/donation_model.dart';
 import '../../models/emergency_request_model.dart';
 import '../../models/geo_point.dart';
+import '../../models/user_model.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/donation_provider.dart';
 import '../../services/location_service.dart';
 import '../../widgets/common/app_app_bar.dart';
 
 class CreateDonationScreen extends StatefulWidget {
-  const CreateDonationScreen({super.key, this.emergencyRequest});
+  const CreateDonationScreen({
+    super.key,
+    this.emergencyRequest,
+    this.selectedNgo,
+  });
 
   final EmergencyRequestModel? emergencyRequest;
+  final UserModel? selectedNgo;
 
   @override
   State<CreateDonationScreen> createState() => _CreateDonationScreenState();
@@ -30,6 +36,7 @@ class _CreateDonationScreenState extends State<CreateDonationScreen> {
   FoodType _foodType = FoodType.cookedMeal;
   MealType _mealType = MealType.veg;
   DateTime _expiryDate = DateTime.now().add(const Duration(hours: 6));
+  DateTime _deliveryAt = DateTime.now().add(const Duration(hours: 1));
   GeoPoint? _location;
   bool _isLoading = false;
   bool _isLocating = false;
@@ -78,7 +85,8 @@ class _CreateDonationScreenState extends State<CreateDonationScreen> {
         child: ListView(
           padding: const EdgeInsets.all(AppSpacing.lg),
           children: [
-            if (widget.emergencyRequest case final request?) ...[
+            if (widget.emergencyRequest != null ||
+                widget.selectedNgo != null) ...[
               Container(
                 margin: const EdgeInsets.only(bottom: AppSpacing.lg),
                 padding: const EdgeInsets.all(AppSpacing.md),
@@ -91,13 +99,20 @@ class _CreateDonationScreenState extends State<CreateDonationScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Donating to ${request.ngoName}',
+                      'Donating to ' +
+                          (widget.selectedNgo?.organizationName ??
+                              widget.emergencyRequest?.ngoName ??
+                              'the NGO'),
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'This request needs up to ${request.remainingQuantity} servings. '
-                      '${request.ngoAddress}',
+                      widget.emergencyRequest == null
+                          ? (widget.selectedNgo?.address ??
+                                'The NGO will review your offer before delivery.')
+                          : 'Responding to an emergency request for up to '
+                                '${widget.emergencyRequest!.remainingQuantity} servings. '
+                                '${widget.emergencyRequest!.ngoAddress}',
                     ),
                   ],
                 ),
@@ -251,7 +266,43 @@ class _CreateDonationScreenState extends State<CreateDonationScreen> {
             ),
             const SizedBox(height: 4),
             Text(
-              'Unmatched donations close automatically at this time',
+              'The offer closes automatically if it is not approved by this time.',
+              style: GoogleFonts.poppins(
+                fontSize: 11,
+                color: isDark ? AppColors.darkTextHint : AppColors.textHint,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+
+            _SectionLabel('Planned Delivery Date & Time', isRequired: true),
+            const SizedBox(height: AppSpacing.sm),
+            GestureDetector(
+              onTap: _pickDeliveryTime,
+              child: AbsorbPointer(
+                child: TextFormField(
+                  decoration: InputDecoration(
+                    hintText: _formatDate(_deliveryAt),
+                    prefixIcon: const Icon(
+                      Icons.event_available_outlined,
+                      size: 20,
+                    ),
+                    suffixIcon: const Icon(Icons.arrow_drop_down, size: 20),
+                  ),
+                  validator: (_) {
+                    if (!_deliveryAt.isAfter(DateTime.now())) {
+                      return 'Choose a future delivery time';
+                    }
+                    if (!_expiryDate.isAfter(_deliveryAt)) {
+                      return 'Delivery must be before the food expiry';
+                    }
+                    return null;
+                  },
+                ),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'The NGO will approve this offer before you bring the food.',
               style: GoogleFonts.poppins(
                 fontSize: 11,
                 color: isDark ? AppColors.darkTextHint : AppColors.textHint,
@@ -371,6 +422,34 @@ class _CreateDonationScreenState extends State<CreateDonationScreen> {
     );
   }
 
+  Future<void> _pickDeliveryTime() async {
+    final date = await showDatePicker(
+      context: context,
+      initialDate: _deliveryAt.isAfter(DateTime.now())
+          ? _deliveryAt
+          : DateTime.now().add(const Duration(hours: 1)),
+      firstDate: DateTime.now(),
+      lastDate: DateTime.now().add(const Duration(days: 30)),
+    );
+    if (date == null || !mounted) return;
+
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(_deliveryAt),
+    );
+    if (time == null || !mounted) return;
+
+    setState(() {
+      _deliveryAt = DateTime(
+        date.year,
+        date.month,
+        date.day,
+        time.hour,
+        time.minute,
+      );
+    });
+  }
+
   Future<void> _pickExpiry() async {
     final date = await showDatePicker(
       context: context,
@@ -459,6 +538,14 @@ class _CreateDonationScreenState extends State<CreateDonationScreen> {
   }
 
   Future<void> _submitDonation() async {
+    if (widget.selectedNgo == null && widget.emergencyRequest == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Choose an NGO before creating a donation.'),
+        ),
+      );
+      return;
+    }
     if (!_formKey.currentState!.validate()) return;
     if (!_locationVerified || _location == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -490,6 +577,15 @@ class _CreateDonationScreenState extends State<CreateDonationScreen> {
       expiryDate: _expiryDate,
       pickupAddress: _addressController.text.trim(),
       pickupLocation: _location!,
+      ngoId: widget.selectedNgo?.uid ?? widget.emergencyRequest?.ngoId,
+      ngoName:
+          widget.selectedNgo?.organizationName ??
+          widget.emergencyRequest?.ngoName,
+      deliveryAddress:
+          widget.selectedNgo?.address ?? widget.emergencyRequest?.ngoAddress,
+      deliveryLocation:
+          widget.selectedNgo?.location ?? widget.emergencyRequest?.ngoLocation,
+      deliveryAt: _deliveryAt,
       status: DonationStatus.pending,
       emergencyRequestId: widget.emergencyRequest?.id,
       createdAt: DateTime.now(),

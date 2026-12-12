@@ -169,7 +169,7 @@ class AppRouter {
             state,
             DonorDashboard(
               initialTab: state.uri.queryParameters['tab'] == 'requests'
-                  ? 2
+                  ? 3
                   : 0,
             ),
           ),
@@ -179,7 +179,12 @@ class AppRouter {
               pageBuilder: (context, state) => _buildPage(
                 state,
                 CreateDonationScreen(
-                  emergencyRequest: state.extra as EmergencyRequestModel?,
+                  emergencyRequest: state.extra is EmergencyRequestModel
+                      ? state.extra as EmergencyRequestModel
+                      : null,
+                  selectedNgo: state.extra is UserModel
+                      ? state.extra as UserModel
+                      : null,
                 ),
               ),
             ),

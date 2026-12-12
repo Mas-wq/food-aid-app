@@ -56,6 +56,7 @@ class DonationModel {
   final GeoPoint? pickupLocation;
   final String? deliveryAddress;
   final GeoPoint? deliveryLocation;
+  final DateTime? deliveryAt;
   final DateTime expiryDate;
   final DateTime createdAt;
   final DateTime updatedAt;
@@ -80,6 +81,7 @@ class DonationModel {
     this.pickupLocation,
     this.deliveryAddress,
     this.deliveryLocation,
+    this.deliveryAt,
     required this.expiryDate,
     required this.createdAt,
     required this.updatedAt,
@@ -116,6 +118,9 @@ class DonationModel {
       pickupLocation: pickup == null ? null : GeoPoint.fromJson(pickup),
       deliveryAddress: data['deliveryAddress']?.toString(),
       deliveryLocation: delivery == null ? null : GeoPoint.fromJson(delivery),
+      deliveryAt: data['deliveryAt'] == null
+          ? null
+          : _parseDate(data['deliveryAt']),
       expiryDate: _parseDate(data['expiryDate']),
       createdAt: _parseDate(data['createdAt']),
       updatedAt: _parseDate(data['updatedAt']),
@@ -142,6 +147,7 @@ class DonationModel {
     'pickupLocation': pickupLocation?.toJson(),
     'deliveryAddress': deliveryAddress,
     'deliveryLocation': deliveryLocation?.toJson(),
+    'deliveryAt': deliveryAt?.toUtc().toIso8601String(),
     'expiryDate': expiryDate.toUtc().toIso8601String(),
     'createdAt': createdAt.toUtc().toIso8601String(),
     'updatedAt': updatedAt.toUtc().toIso8601String(),
@@ -184,7 +190,9 @@ class DonationModel {
   String get statusLabel {
     switch (status) {
       case DonationStatus.pending:
-        return 'Looking for an NGO';
+        return ngoId == null
+            ? 'Looking for an NGO'
+            : 'Waiting for NGO approval';
       case DonationStatus.accepted:
         return 'Matched — deliver to the NGO';
       case DonationStatus.delivered:
@@ -195,6 +203,9 @@ class DonationModel {
         return 'Expired';
     }
   }
+
+  bool get isAwaitingNgoApproval =>
+      status == DonationStatus.pending && ngoId != null;
 
   bool get isActive =>
       status != DonationStatus.delivered &&

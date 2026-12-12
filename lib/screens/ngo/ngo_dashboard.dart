@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:intl/intl.dart';
 import '../../config/theme/app_colors.dart';
 import '../../config/theme/app_spacing.dart';
 import '../../config/theme/app_text_styles.dart';
@@ -76,7 +77,7 @@ class _NgoDashboardState extends State<NgoDashboard> {
           AppBottomNavItem(
             icon: Icons.inventory_2_outlined,
             activeIcon: Icons.inventory_2,
-            label: 'Matched',
+            label: 'Donations',
           ),
           AppBottomNavItem(
             icon: Icons.warning_amber_outlined,
@@ -289,24 +290,40 @@ class _AvailableDonationsTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<DonationProvider>();
-    final matched = provider.donations
+    final offers = provider.donations
+        .where((donation) => donation.isAwaitingNgoApproval)
+        .toList();
+    final accepted = provider.donations
         .where((donation) => donation.status == DonationStatus.accepted)
         .toList();
 
-    if (provider.isLoading && matched.isEmpty)
+    if (provider.isLoading && offers.isEmpty && accepted.isEmpty) {
       return const Center(child: AppLoader());
-    if (matched.isEmpty) {
+    }
+    if (offers.isEmpty && accepted.isEmpty) {
       return const EmptyState(
-        title: 'No Matched Donations Yet',
-        message: 'New donations are matched to your NGO automatically.',
+        title: 'No Donations Yet',
+        message:
+            'Offers donors send to your NGO will appear here for approval.',
         icon: Icons.no_food_outlined,
       );
     }
 
-    return ListView.builder(
+    return ListView(
       padding: const EdgeInsets.all(AppSpacing.md),
-      itemCount: matched.length,
-      itemBuilder: (context, index) => _DonationCard(donation: matched[index]),
+      children: [
+        if (offers.isNotEmpty) ...[
+          Text('Needs your approval', style: AppTextStyles.titleMedium),
+          const SizedBox(height: AppSpacing.sm),
+          ...offers.map((donation) => _DonationCard(donation: donation)),
+        ],
+        if (accepted.isNotEmpty) ...[
+          if (offers.isNotEmpty) const SizedBox(height: AppSpacing.md),
+          Text('Approved · arrange delivery', style: AppTextStyles.titleMedium),
+          const SizedBox(height: AppSpacing.sm),
+          ...accepted.map((donation) => _DonationCard(donation: donation)),
+        ],
+      ],
     );
   }
 }
@@ -402,12 +419,54 @@ class _StatCard extends StatelessWidget {
   }
 }
 
-class _DonationCard extends StatelessWidget {
+class _DonationCard extends StatefulWidget {
   final DonationModel donation;
   const _DonationCard({required this.donation});
 
   @override
+  State<_DonationCard> createState() => _DonationCardState();
+}
+
+class _DonationCardState extends State<_DonationCard> {
+  bool _isWorking = false;
+
+  DonationModel get donation => widget.donation;
+
+  Future<void> _handleOffer({required bool approve}) async {
+    setState(() => _isWorking = true);
+    try {
+      final provider = context.read<DonationProvider>();
+      if (approve) {
+        await provider.approveDonation(donation.id);
+      } else {
+        await provider.rejectDonation(
+          donation.id,
+          reason: 'The NGO could not accept this offer.',
+        );
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              approve ? 'Donation approved.' : 'Donation declined.',
+            ),
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    } finally {
+      if (mounted) setState(() => _isWorking = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final needsApproval = donation.isAwaitingNgoApproval;
     return Container(
       margin: const EdgeInsets.only(bottom: AppSpacing.md),
       child: AppCard(
@@ -424,7 +483,7 @@ class _DonationCard extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  '#${donation.id.substring(0, 5).toUpperCase()}',
+                  '#' + donation.id.substring(0, 5).toUpperCase(),
                   style: AppTextStyles.caption,
                 ),
               ],
@@ -433,7 +492,7 @@ class _DonationCard extends StatelessWidget {
             Text(donation.title, style: AppTextStyles.titleMedium),
             const SizedBox(height: AppSpacing.xs),
             Text(
-              '${donation.quantityDisplay} · ${donation.foodTypeLabel}',
+              donation.quantityDisplay + ' · ' + donation.foodTypeLabel,
               style: AppTextStyles.bodySmall,
             ),
             const SizedBox(height: AppSpacing.xs),
@@ -455,13 +514,53 @@ class _DonationCard extends StatelessWidget {
                 ),
               ],
             ),
+            if (donation.deliveryAt != null) ...[
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                'Planned delivery · ' +
+                    DateFormat('MMM d, h:mm a').format(donation.deliveryAt!),
+                style: AppTextStyles.bodySmall,
+              ),
+            ],
             const SizedBox(height: AppSpacing.sm),
             Text(
-              'Donor delivers directly · ${donation.statusLabel}',
+              needsApproval
+                  ? 'Donor delivers directly · awaiting your approval'
+                  : 'Donor delivers directly · ' + donation.statusLabel,
               style: AppTextStyles.bodySmall.copyWith(
                 fontWeight: FontWeight.w600,
               ),
             ),
+            if (needsApproval) ...[
+              const SizedBox(height: AppSpacing.md),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: _isWorking
+                          ? null
+                          : () => _handleOffer(approve: false),
+                      child: const Text('Decline'),
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: _isWorking
+                          ? null
+                          : () => _handleOffer(approve: true),
+                      child: _isWorking
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Text('Approve'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
       ),
