@@ -377,7 +377,9 @@ class _DonationTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return AppCard(
       margin: const EdgeInsets.only(bottom: AppSpacing.sm),
+      onTap: () => context.push('/donor/tracking/${donation.id}'),
       child: ListTile(
+        contentPadding: EdgeInsets.zero,
         leading: Container(
           width: 40,
           height: 40,
@@ -391,17 +393,50 @@ class _DonationTile extends StatelessWidget {
             size: 20,
           ),
         ),
-        title: Text(donation.title, style: AppTextStyles.titleSmall),
-        subtitle: Text(
-          '${donation.foodTypeLabel} · ${donation.quantityDisplay}',
-          style: AppTextStyles.bodySmall,
+        title: Text(
+          donation.title,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: AppTextStyles.titleSmall,
         ),
-        trailing: StatusBadge(
-          status: donation.statusLabel,
-          type: _statusType(donation.status),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '${donation.foodTypeLabel} · ${donation.quantityDisplay}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTextStyles.bodySmall,
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            StatusBadge(
+              status: _shortStatusLabel(donation.status),
+              type: _statusType(donation.status),
+            ),
+          ],
+        ),
+        trailing: const Icon(
+          Icons.chevron_right_rounded,
+          color: AppColors.textHint,
         ),
       ),
     );
+  }
+
+  String _shortStatusLabel(DonationStatus status) {
+    switch (status) {
+      case DonationStatus.pending:
+        return 'Pending';
+      case DonationStatus.accepted:
+        return 'Matched';
+      case DonationStatus.delivered:
+        return 'Delivered';
+      case DonationStatus.rejected:
+        return 'Rejected';
+      case DonationStatus.expired:
+        return 'Expired';
+    }
   }
 
   StatusBadgeType _statusType(DonationStatus s) {
