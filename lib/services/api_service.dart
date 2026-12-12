@@ -340,9 +340,14 @@ class ApiService {
   Future<void> markSimulatedSmsRead(String id) async =>
       _request('POST', '/simulated-sms/$id/read');
 
-  Future<void> requestDeliveryCode(String donationId) async {
-    await _request('POST', '/donations/$donationId/delivery-code');
-  }
+  Future<Map<String, dynamic>> requestDeliveryCode(
+    String donationId, {
+    bool forceNew = false,
+  }) => _request(
+    'POST',
+    '/donations/$donationId/delivery-code',
+    body: {'forceNew': forceNew},
+  );
 
   Future<Map<String, dynamic>> verifyDeliveryCode(
     String donationId,

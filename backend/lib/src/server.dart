@@ -947,6 +947,8 @@ class FoodAidServer {
 
   Future<Response> _requestDeliveryCode(Request request, String id) async {
     final donor = _requireRole(request, 'donor');
+    final body = await _body(request);
+    final forceNew = body['forceNew'] == true;
     final donation = database.first(
       '''SELECT d.*, u.phone AS ngo_phone FROM donations d
          JOIN users u ON u.id = d.ngo_id WHERE d.id = ?''',
@@ -973,6 +975,21 @@ class FoodAidServer {
       'SELECT * FROM delivery_challenges WHERE donation_id = ?',
       [id],
     );
+    if (existing != null && !forceNew) {
+      final expiresAt = _date(existing['expires_at']);
+      final attemptsRemaining = _integer(existing['attempts_remaining']) ?? 0;
+      if (expiresAt != null &&
+          expiresAt.isAfter(now) &&
+          attemptsRemaining > 0) {
+        return _jsonResponse(200, {
+          'ok': true,
+          'reused': true,
+          'expiresInSeconds': expiresAt.difference(now).inSeconds,
+          'message':
+              'An active code already exists. Use the current code in the NGO virtual inbox.',
+        });
+      }
+    }
     var windowStart = now;
     var sendsInWindow = 1;
     if (existing != null) {

@@ -165,7 +165,7 @@ class _DonationTrackingScreenState extends State<DonationTrackingScreen> {
                               TextButton.icon(
                                 onPressed: _isWorking
                                     ? null
-                                    : () => _requestCode(api),
+                                    : () => _requestCode(api, forceNew: true),
                                 icon: const Icon(Icons.refresh_rounded),
                                 label: const Text('Request a new code'),
                               ),
@@ -202,18 +202,25 @@ class _DonationTrackingScreenState extends State<DonationTrackingScreen> {
     );
   }
 
-  Future<void> _requestCode(ApiService api) async {
+  Future<void> _requestCode(ApiService api, {bool forceNew = false}) async {
     setState(() => _isWorking = true);
     try {
-      await api.requestDeliveryCode(widget.donationId);
+      final result = await api.requestDeliveryCode(
+        widget.donationId,
+        forceNew: forceNew,
+      );
       if (!mounted) return;
       setState(() {
         _codeRequested = true;
         _isWorking = false;
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('A demo SMS was placed in the NGO virtual inbox.'),
+        SnackBar(
+          content: Text(
+            (result['message'] ??
+                    'A demo SMS was placed in the NGO virtual inbox.')
+                .toString(),
+          ),
         ),
       );
     } catch (error) {
