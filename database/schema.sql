@@ -54,6 +54,8 @@ CREATE TABLE IF NOT EXISTS donations (
     donor_id TEXT NOT NULL REFERENCES users(id),
     donor_name TEXT NOT NULL,
     donor_type TEXT,
+    selection_mode TEXT NOT NULL DEFAULT 'donor'
+        CHECK (selection_mode IN ('donor', 'system')),
     ngo_id TEXT REFERENCES users(id),
     ngo_name TEXT,
     emergency_request_id TEXT,
@@ -79,6 +81,14 @@ CREATE TABLE IF NOT EXISTS donations (
     rejection_reason TEXT,
     FOREIGN KEY (emergency_request_id) REFERENCES emergency_requests(id)
         DEFERRABLE INITIALLY DEFERRED
+);
+
+CREATE TABLE IF NOT EXISTS donation_ngo_rejections (
+    donation_id TEXT NOT NULL REFERENCES donations(id) ON DELETE CASCADE,
+    ngo_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    reason TEXT NOT NULL DEFAULT '',
+    rejected_at TEXT NOT NULL,
+    PRIMARY KEY (donation_id, ngo_id)
 );
 
 CREATE TABLE IF NOT EXISTS emergency_requests (

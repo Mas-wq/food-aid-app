@@ -285,6 +285,16 @@ class _NgoDirectoryTabState extends State<_NgoDirectoryTab> {
                       label: const Text('Add your location to see distances'),
                     ),
                   ],
+                  const SizedBox(height: AppSpacing.md),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: () =>
+                          context.push('/donor/create?selection=system'),
+                      icon: const Icon(Icons.auto_awesome_rounded),
+                      label: const Text('Let the system choose an NGO'),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -587,6 +597,10 @@ class _DonationTile extends StatelessWidget {
             StatusBadge(
               status: donation.isAwaitingNgoApproval
                   ? 'Awaiting approval'
+                  : donation.status == DonationStatus.pending &&
+                        donation.ngoId == null &&
+                        donation.selectionMode == 'donor'
+                  ? 'Choose another NGO'
                   : _shortStatusLabel(donation.status),
               type: _statusType(donation.status),
             ),

@@ -13,3 +13,6 @@ dependencies:
   shelf_cors_headers: ^0.1.5
   shelf_router: ^1.1.5
   sqlite3: ^3.9.3
+
+dev_dependencies:
+  test: ^1.26.3

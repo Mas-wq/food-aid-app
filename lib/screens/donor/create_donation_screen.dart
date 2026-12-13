@@ -17,10 +17,12 @@ class CreateDonationScreen extends StatefulWidget {
     super.key,
     this.emergencyRequest,
     this.selectedNgo,
+    this.letSystemChoose = false,
   });
 
   final EmergencyRequestModel? emergencyRequest;
   final UserModel? selectedNgo;
+  final bool letSystemChoose;
 
   @override
   State<CreateDonationScreen> createState() => _CreateDonationScreenState();
@@ -85,7 +87,8 @@ class _CreateDonationScreenState extends State<CreateDonationScreen> {
         child: ListView(
           padding: const EdgeInsets.all(AppSpacing.lg),
           children: [
-            if (widget.emergencyRequest != null ||
+            if (widget.letSystemChoose ||
+                widget.emergencyRequest != null ||
                 widget.selectedNgo != null) ...[
               Container(
                 margin: const EdgeInsets.only(bottom: AppSpacing.lg),
@@ -99,20 +102,26 @@ class _CreateDonationScreenState extends State<CreateDonationScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Donating to ' +
-                          (widget.selectedNgo?.organizationName ??
-                              widget.emergencyRequest?.ngoName ??
-                              'the NGO'),
+                      widget.letSystemChoose
+                          ? 'Let Food Aid choose an NGO'
+                          : 'Donating to ' +
+                                (widget.selectedNgo?.organizationName ??
+                                    widget.emergencyRequest?.ngoName ??
+                                    'the NGO'),
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      widget.emergencyRequest == null
+                      widget.letSystemChoose
+                          ? 'The system checks compatible emergency requests first, then the nearest approved NGO within 50 km. If none is available, your donation stays pending.'
+                          : widget.emergencyRequest == null
                           ? (widget.selectedNgo?.address ??
                                 'The NGO will review your offer before delivery.')
-                          : 'Responding to an emergency request for up to '
-                                '${widget.emergencyRequest!.remainingQuantity} servings. '
-                                '${widget.emergencyRequest!.ngoAddress}',
+                          : 'Responding to an emergency request for up to ' +
+                                widget.emergencyRequest!.remainingQuantity
+                                    .toString() +
+                                ' servings. ' +
+                                widget.emergencyRequest!.ngoAddress,
                     ),
                   ],
                 ),
@@ -538,7 +547,9 @@ class _CreateDonationScreenState extends State<CreateDonationScreen> {
   }
 
   Future<void> _submitDonation() async {
-    if (widget.selectedNgo == null && widget.emergencyRequest == null) {
+    if (widget.selectedNgo == null &&
+        widget.emergencyRequest == null &&
+        !widget.letSystemChoose) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Choose an NGO before creating a donation.'),
@@ -578,6 +589,7 @@ class _CreateDonationScreenState extends State<CreateDonationScreen> {
       pickupAddress: _addressController.text.trim(),
       pickupLocation: _location!,
       ngoId: widget.selectedNgo?.uid ?? widget.emergencyRequest?.ngoId,
+      selectionMode: widget.letSystemChoose ? 'system' : 'donor',
       ngoName:
           widget.selectedNgo?.organizationName ??
           widget.emergencyRequest?.ngoName,

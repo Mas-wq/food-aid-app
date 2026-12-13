@@ -6,8 +6,10 @@ import '../../config/theme/app_colors.dart';
 import '../../config/theme/app_spacing.dart';
 import '../../config/theme/app_text_styles.dart';
 import '../../models/donation_model.dart';
+import '../../models/user_model.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/api_service.dart';
+import '../../services/location_service.dart';
 import '../../widgets/animations/fade_slide_transition.dart';
 import '../../widgets/common/app_app_bar.dart';
 import '../../widgets/dashboard/status_tracker.dart';
@@ -66,6 +68,11 @@ class _DonationTrackingScreenState extends State<DonationTrackingScreen> {
           final donation = snapshot.data!;
           final canConfirm =
               isDonor && donation.status == DonationStatus.accepted;
+          final canReassign =
+              isDonor &&
+              donation.status == DonationStatus.pending &&
+              donation.ngoId == null &&
+              donation.selectionMode == 'donor';
           return SingleChildScrollView(
             padding: AppSpacing.screenPadding,
             child: FadeSlideTransition(
@@ -128,7 +135,46 @@ class _DonationTrackingScreenState extends State<DonationTrackingScreen> {
                     ),
                   ),
                   AppSpacing.verticalMd,
-                  StatusTracker(currentStatus: donation.status),
+                  StatusTracker(
+                    currentStatus: donation.status,
+                    pendingLabel: donation.ngoId != null
+                        ? 'Waiting for the selected NGO to approve'
+                        : donation.selectionMode == 'system'
+                        ? 'System is looking for a suitable NGO'
+                        : 'Choose another NGO for this donation',
+                  ),
+                  if (canReassign) ...[
+                    AppSpacing.verticalMd,
+                    Card(
+                      child: Padding(
+                        padding: AppSpacing.cardPadding,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Choose another NGO',
+                              style: AppTextStyles.subheading,
+                            ),
+                            AppSpacing.verticalSm,
+                            const Text(
+                              'The previous NGO declined this donation. Choose another approved association to send this same donation for approval.',
+                            ),
+                            AppSpacing.verticalMd,
+                            SizedBox(
+                              width: double.infinity,
+                              child: OutlinedButton.icon(
+                                onPressed: _isWorking
+                                    ? null
+                                    : () => _chooseAnotherNgo(api, donation),
+                                icon: const Icon(Icons.apartment_outlined),
+                                label: const Text('Choose NGO'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                   if (donation.isAwaitingNgoApproval) ...[
                     AppSpacing.verticalMd,
                     Card(
@@ -225,6 +271,113 @@ class _DonationTrackingScreenState extends State<DonationTrackingScreen> {
       ),
     );
   }
+
+  Future<void> _chooseAnotherNgo(ApiService api, DonationModel donation) async {
+    try {
+      final donorLocation = context.read<AuthProvider>().user?.location;
+      final locations = LocationService();
+      final ngos =
+          (await api.getApprovedNgos().first)
+              .where((ngo) => !donation.rejectedNgoIds.contains(ngo.uid))
+              .toList()
+            ..sort((a, b) {
+              if (donorLocation == null) {
+                return _ngoName(a).compareTo(_ngoName(b));
+              }
+              final aDistance = a.location == null
+                  ? double.infinity
+                  : locations.distanceBetween(donorLocation, a.location!);
+              final bDistance = b.location == null
+                  ? double.infinity
+                  : locations.distanceBetween(donorLocation, b.location!);
+              return aDistance.compareTo(bDistance);
+            });
+      if (!mounted) return;
+      if (ngos.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('No other approved NGOs are available right now.'),
+          ),
+        );
+        return;
+      }
+      final selected = await showModalBottomSheet<UserModel>(
+        context: context,
+        isScrollControlled: true,
+        builder: (sheetContext) => SafeArea(
+          child: SizedBox(
+            height: MediaQuery.of(sheetContext).size.height * 0.65,
+            child: Column(
+              children: [
+                Padding(
+                  padding: AppSpacing.cardPadding,
+                  child: Text(
+                    'Choose an approved NGO',
+                    style: AppTextStyles.titleMedium,
+                  ),
+                ),
+                Expanded(
+                  child: ListView.separated(
+                    itemCount: ngos.length,
+                    separatorBuilder: (_, _) =>
+                        const Divider(height: 1, indent: 72),
+                    itemBuilder: (context, index) {
+                      final ngo = ngos[index];
+                      final distance =
+                          donorLocation == null || ngo.location == null
+                          ? null
+                          : locations.distanceBetween(
+                              donorLocation,
+                              ngo.location!,
+                            );
+                      final address = ngo.address?.trim() ?? '';
+                      final distanceText = distance == null
+                          ? 'Distance unavailable'
+                          : distance.toStringAsFixed(1) + ' km away';
+                      return ListTile(
+                        leading: const CircleAvatar(
+                          child: Icon(Icons.apartment_rounded),
+                        ),
+                        title: Text(_ngoName(ngo)),
+                        subtitle: Text(
+                          [
+                            address,
+                            distanceText,
+                          ].where((value) => value.isNotEmpty).join(' · '),
+                        ),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () => Navigator.of(sheetContext).pop(ngo),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      if (selected == null || !mounted) return;
+
+      setState(() => _isWorking = true);
+      await api.reassignDonation(donation.id, selected.uid);
+      if (!mounted) return;
+      setState(() => _isWorking = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Donation sent to ' + _ngoName(selected) + '.')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _isWorking = false);
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error.toString())));
+    }
+  }
+
+  String _ngoName(UserModel ngo) =>
+      ngo.organizationName?.trim().isNotEmpty == true
+      ? ngo.organizationName!.trim()
+      : ngo.name;
 
   Future<void> _requestCode(ApiService api, {bool forceNew = false}) async {
     setState(() => _isWorking = true);

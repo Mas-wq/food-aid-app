@@ -203,6 +203,14 @@ class ApiService {
     await _request('POST', '/donations/$donationId/approve');
   }
 
+  Future<void> reassignDonation(String donationId, String ngoId) async {
+    await _request(
+      'POST',
+      '/donations/$donationId/reassign',
+      body: {'ngoId': ngoId},
+    );
+  }
+
   Future<void> rejectDonation(String donationId, {String reason = ''}) async {
     await _request(
       'POST',

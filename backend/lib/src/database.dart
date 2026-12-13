@@ -37,6 +37,19 @@ class FoodAidDatabase {
     );
     _ensureColumn(db, 'notifications', 'emergency_request_id', 'TEXT');
     _ensureColumn(db, 'donations', 'delivery_at', 'TEXT');
+    _ensureColumn(
+      db,
+      'donations',
+      'selection_mode',
+      "TEXT NOT NULL DEFAULT 'donor'",
+    );
+    db.execute('''CREATE TABLE IF NOT EXISTS donation_ngo_rejections (
+      donation_id TEXT NOT NULL REFERENCES donations(id) ON DELETE CASCADE,
+      ngo_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      reason TEXT NOT NULL DEFAULT '',
+      rejected_at TEXT NOT NULL,
+      PRIMARY KEY (donation_id, ngo_id)
+    )''');
     return FoodAidDatabase._(db, resolvedPath);
   }
 

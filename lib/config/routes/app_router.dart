@@ -185,6 +185,8 @@ class AppRouter {
                   selectedNgo: state.extra is UserModel
                       ? state.extra as UserModel
                       : null,
+                  letSystemChoose:
+                      state.uri.queryParameters['selection'] == 'system',
                 ),
               ),
             ),

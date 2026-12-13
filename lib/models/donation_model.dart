@@ -45,6 +45,8 @@ class DonationModel {
   final String? donorType;
   final String? ngoId;
   final String? ngoName;
+  final String selectionMode;
+  final List<String> rejectedNgoIds;
   final String title;
   final String description;
   final FoodType foodType;
@@ -70,6 +72,8 @@ class DonationModel {
     this.donorType,
     this.ngoId,
     this.ngoName,
+    this.selectionMode = 'donor',
+    this.rejectedNgoIds = const [],
     required this.title,
     required this.description,
     required this.foodType,
@@ -99,6 +103,12 @@ class DonationModel {
       donorType: data['donorType']?.toString(),
       ngoId: data['ngoId']?.toString(),
       ngoName: data['ngoName']?.toString(),
+      selectionMode: (data['selectionMode'] ?? 'donor').toString(),
+      rejectedNgoIds: data['rejectedNgoIds'] is List
+          ? (data['rejectedNgoIds'] as List)
+                .map((value) => value.toString())
+                .toList()
+          : const [],
       title: (data['title'] ?? '').toString(),
       description: (data['description'] ?? '').toString(),
       foodType: FoodType.values.firstWhere(
@@ -136,6 +146,8 @@ class DonationModel {
     'donorType': donorType,
     'ngoId': ngoId,
     'ngoName': ngoName,
+    'selectionMode': selectionMode,
+    'rejectedNgoIds': rejectedNgoIds,
     'title': title,
     'description': description,
     'foodType': foodType.name,
@@ -190,9 +202,10 @@ class DonationModel {
   String get statusLabel {
     switch (status) {
       case DonationStatus.pending:
-        return ngoId == null
-            ? 'Looking for an NGO'
-            : 'Waiting for NGO approval';
+        if (ngoId != null) return 'Waiting for NGO approval';
+        return selectionMode == 'system'
+            ? 'Waiting for a suitable NGO'
+            : 'Choose another NGO';
       case DonationStatus.accepted:
         return 'Matched — deliver to the NGO';
       case DonationStatus.delivered:

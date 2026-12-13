@@ -32,6 +32,7 @@ class FoodAidServer {
       ..get('/api/donations/<id>', _getDonation)
       ..post('/api/donations/<id>/approve', _approveDonation)
       ..post('/api/donations/<id>/reject', _rejectDonation)
+      ..post('/api/donations/<id>/reassign', _reassignDonation)
       ..post('/api/donations/<id>/delivery-code', _requestDeliveryCode)
       ..post('/api/donations/<id>/verify-delivery', _verifyDeliveryCode)
       ..get('/api/emergencies', _listEmergencies)
@@ -368,6 +369,28 @@ class FoodAidServer {
     final pickup = _location(body['pickupLocation']);
     final emergencyId = _nullableString(body['emergencyRequestId']);
     final requestedNgoId = _nullableString(body['ngoId']);
+    final defaultMode = requestedNgoId != null || emergencyId != null
+        ? 'donor'
+        : 'system';
+    final selectionMode = _string(body['selectionMode'] ?? defaultMode);
+    if (!const ['donor', 'system'].contains(selectionMode)) {
+      throw const ApiFailure(400, 'Choose a valid NGO selection mode.');
+    }
+    if (selectionMode == 'system' &&
+        (requestedNgoId != null || emergencyId != null)) {
+      throw const ApiFailure(
+        400,
+        'System selection cannot include a manually selected NGO or request.',
+      );
+    }
+    if (selectionMode == 'donor' &&
+        requestedNgoId == null &&
+        emergencyId == null) {
+      throw const ApiFailure(
+        400,
+        'Choose an NGO before submitting a donation.',
+      );
+    }
     if (_string(body['title']).isEmpty ||
         _string(body['pickupAddress']).isEmpty ||
         quantity == null ||
@@ -474,13 +497,7 @@ class FoodAidServer {
       targetNgoName = _string(targetEmergency['ngo_name']);
       targetNgoAddress = _string(targetEmergency['ngo_address']);
       targetNgoLocation = targetLocation;
-    } else {
-      if (requestedNgoId == null) {
-        throw const ApiFailure(
-          400,
-          'Choose an NGO before submitting a donation.',
-        );
-      }
+    } else if (requestedNgoId != null) {
       targetNgo = database.first(
         '''SELECT * FROM users WHERE id = ? AND role = 'ngo'
            AND verification_status = 'approved' AND is_active = 1''',
@@ -502,18 +519,19 @@ class FoodAidServer {
     database.transaction(() {
       database.execute(
         '''INSERT INTO donations (
-          id, donor_id, donor_name, donor_type, ngo_id, ngo_name,
+          id, donor_id, donor_name, donor_type, selection_mode, ngo_id, ngo_name,
           emergency_request_id, title, description, food_type, meal_type,
           quantity, unit, status, pickup_address, pickup_latitude,
           pickup_longitude, delivery_address, delivery_latitude,
           delivery_longitude, delivery_at, expiry_date, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?,
-                  ?, ?, ?, ?, ?, ?, ?)''',
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending',
+                  ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
         [
           id,
           user['id'],
           user['name'],
           user['donor_type'],
+          selectionMode,
           targetNgoId,
           targetNgoName,
           emergencyId,
@@ -552,20 +570,33 @@ class FoodAidServer {
       }
     });
 
-    _notify(
-      _string(user['id']),
-      'Donation sent to $targetNgoName',
-      'Your donation is waiting for the NGO to approve the delivery time.',
-      'donation_offer',
-      donationId: id,
-    );
-    _notify(
-      targetNgoId!,
-      'A donor offered food to your association',
-      'Review the donation and approve or decline it before arranging delivery.',
-      'donation_offer',
-      donationId: id,
-    );
+    if (selectionMode == 'system') {
+      final matched = _matchDonation(id);
+      if (!matched) {
+        _notify(
+          _string(user['id']),
+          'Donation is waiting for an NGO',
+          'No suitable approved NGO was found nearby yet. The donation will stay pending.',
+          'donation_pending',
+          donationId: id,
+        );
+      }
+    } else {
+      _notify(
+        _string(user['id']),
+        'Donation sent to ' + targetNgoName!,
+        'Your offer is waiting for the NGO to approve it.',
+        'donation_offer',
+        donationId: id,
+      );
+      _notify(
+        targetNgoId!,
+        'A donor offered food to your association',
+        'Review the donation and approve or decline it before arranging delivery.',
+        'donation_offer',
+        donationId: id,
+      );
+    }
     final donation = database.first('SELECT * FROM donations WHERE id = ?', [
       id,
     ])!;
@@ -706,15 +737,20 @@ class FoodAidServer {
         'This donation is no longer awaiting approval.',
       );
     }
+
     final reason = _string(body['reason']).trim();
+    final donorId = _string(donation['donor_id']);
+    final ngoId = _string(ngo['id']);
+    final mode = _string(donation['selection_mode'] ?? 'donor');
     final emergencyId = donation['emergency_request_id'] as String?;
     final now = _now();
     database.transaction(() {
+      _recordNgoRejection(id, ngoId, reason, now);
       database.execute(
-        '''UPDATE donations SET status = 'rejected', rejection_reason = ?,
-           updated_at = ? WHERE id = ? AND ngo_id = ? AND status = 'pending' ''',
-        [reason, now, id, ngo['id']],
+        'DELETE FROM delivery_challenges WHERE donation_id = ?',
+        [id],
       );
+      database.execute('DELETE FROM sms_outbox WHERE donation_id = ?', [id]);
       if (emergencyId != null) {
         final emergency = database.first(
           'SELECT * FROM emergency_requests WHERE id = ?',
@@ -733,24 +769,115 @@ class FoodAidServer {
           );
         }
       }
+      database.execute(
+        '''UPDATE donations SET status = 'pending', ngo_id = NULL, ngo_name = NULL,
+           emergency_request_id = NULL, delivery_address = NULL,
+           delivery_latitude = NULL, delivery_longitude = NULL,
+           rejection_reason = ?, updated_at = ? WHERE id = ? AND status = 'pending' ''',
+        [reason, now, id],
+      );
     });
-    final rejected = database.first('SELECT * FROM donations WHERE id = ?', [
-      id,
-    ])!;
-    if (rejected['status'] != 'rejected') {
-      throw const ApiFailure(409, 'This donation was already handled.');
+
+    var assignedNgoName = '';
+    if (mode == 'system') {
+      _matchDonation(id);
+      assignedNgoName = _string(
+        database.first('SELECT ngo_name FROM donations WHERE id = ?', [
+          id,
+        ])?['ngo_name'],
+      );
     }
+    final message = mode == 'system'
+        ? (assignedNgoName.isEmpty
+              ? 'The NGO declined. The donation is pending while the system looks for another suitable NGO.'
+              : 'The NGO declined. Your donation is now waiting for approval from ' +
+                    assignedNgoName +
+                    '.')
+        : 'The NGO declined. Your donation is pending; choose another approved NGO for this same donation.';
     _notify(
-      _string(rejected['donor_id']),
-      'The NGO declined your donation',
-      reason.isEmpty
-          ? 'The NGO could not accept this offer. You can choose another approved NGO for a new offer.'
-          : 'The NGO declined this offer: $reason',
+      donorId,
+      'Your donation was declined',
+      reason.isEmpty ? message : reason + ' ' + message,
       'donation_rejected',
       donationId: id,
     );
-    if (emergencyId != null) _matchEmergencyRequest(emergencyId);
-    return _jsonResponse(200, {'donation': _donationJson(rejected)});
+    final result = database.first('SELECT * FROM donations WHERE id = ?', [
+      id,
+    ])!;
+    return _jsonResponse(200, {'donation': _donationJson(result)});
+  }
+
+  Future<Response> _reassignDonation(Request request, String id) async {
+    final donor = _requireRole(request, 'donor');
+    final body = await _body(request);
+    final requestedNgoId = _string(body['ngoId']);
+    if (requestedNgoId.isEmpty) {
+      throw const ApiFailure(400, 'Choose an NGO.');
+    }
+    final donation = database.first('SELECT * FROM donations WHERE id = ?', [
+      id,
+    ]);
+    if (donation == null || donation['donor_id'] != donor['id']) {
+      throw const ApiFailure(404, 'Donation not found for this donor.');
+    }
+    if (donation['selection_mode'] != 'donor' ||
+        donation['status'] != 'pending' ||
+        donation['ngo_id'] != null) {
+      throw const ApiFailure(
+        409,
+        'Only an unassigned donor-selected donation can be reassigned.',
+      );
+    }
+    final target = database.first(
+      '''SELECT * FROM users WHERE id = ? AND role = 'ngo'
+         AND verification_status = 'approved' AND is_active = 1''',
+      [requestedNgoId],
+    );
+    if (target == null) {
+      throw const ApiFailure(409, 'This NGO is no longer available.');
+    }
+    if (_hasNgoRejection(id, requestedNgoId)) {
+      throw const ApiFailure(
+        409,
+        'This NGO already declined this donation. Choose a different one.',
+      );
+    }
+    final targetName = _string(target['organization_name'] ?? target['name']);
+    database.execute(
+      '''UPDATE donations SET ngo_id = ?, ngo_name = ?, delivery_address = ?,
+         delivery_latitude = ?, delivery_longitude = ?, rejection_reason = NULL,
+         updated_at = ? WHERE id = ? AND status = 'pending' AND ngo_id IS NULL''',
+      [
+        target['id'],
+        targetName,
+        target['address'] ?? '',
+        target['latitude'],
+        target['longitude'],
+        _now(),
+        id,
+      ],
+    );
+    final updated = database.first('SELECT * FROM donations WHERE id = ?', [
+      id,
+    ])!;
+    if (updated['ngo_id'] != target['id']) {
+      throw const ApiFailure(409, 'This donation was already assigned.');
+    }
+    _notify(
+      _string(donor['id']),
+      'Donation sent to ' + targetName,
+      'Your offer is waiting for the NGO to approve it.',
+      'donation_offer',
+      donationId: id,
+    );
+    _notify(
+      requestedNgoId,
+      'A donor offered food to your association',
+      'Review this donation and approve or decline it before arranging delivery.',
+      'donation_offer',
+      donationId: id,
+    );
+    return _jsonResponse(200, {'donation': _donationJson(updated)});
   }
 
   Future<Response> _createEmergency(Request request) async {
@@ -896,34 +1023,32 @@ class FoodAidServer {
     }
 
     final donationId = current['donation_id'] as String?;
+    Map<String, Object?>? releasedDonation;
     database.transaction(() {
-      database.execute(
-        'DELETE FROM delivery_challenges WHERE donation_id = ?',
-        [donationId],
-      );
-      database.execute('DELETE FROM sms_outbox WHERE donation_id = ?', [
-        donationId,
-      ]);
       if (donationId != null) {
         final donation = database.first(
           'SELECT * FROM donations WHERE id = ?',
           [donationId],
         );
-        if (donation != null && donation['status'] == 'pending') {
+        if (donation != null &&
+            const ['pending', 'accepted'].contains(donation['status'])) {
+          releasedDonation = donation;
+          final previousNgoId = _nullableString(donation['ngo_id']);
+          if (previousNgoId != null) {
+            _recordNgoRejection(
+              donationId,
+              previousNgoId,
+              'Emergency request closed by the NGO',
+              _now(),
+            );
+          }
           database.execute(
-            '''UPDATE donations SET status = 'rejected',
-               rejection_reason = 'Emergency request closed by the NGO',
-               updated_at = ? WHERE id = ?''',
-            [_now(), donationId],
+            'DELETE FROM delivery_challenges WHERE donation_id = ?',
+            [donationId],
           );
-          _notify(
-            _string(donation['donor_id']),
-            'The NGO closed its emergency request',
-            'The selected NGO closed this request before approving your offer.',
-            'donation_rejected',
-            donationId: donationId,
-          );
-        } else if (donation != null && donation['status'] == 'accepted') {
+          database.execute('DELETE FROM sms_outbox WHERE donation_id = ?', [
+            donationId,
+          ]);
           database.execute(
             '''UPDATE donations SET ngo_id = NULL, ngo_name = NULL,
                delivery_address = NULL, delivery_latitude = NULL,
@@ -940,7 +1065,18 @@ class FoodAidServer {
       );
     });
 
-    if (donationId != null) _matchDonation(donationId);
+    if (releasedDonation != null) {
+      _notify(
+        _string(releasedDonation!['donor_id']),
+        'Emergency request closed',
+        _string(releasedDonation!['selection_mode']) == 'system'
+            ? 'The request closed. The system is looking for another suitable NGO.'
+            : 'The request closed. Your donation is pending so you can choose another NGO.',
+        'donation_rejected',
+        donationId: donationId,
+      );
+      _matchDonation(donationId!);
+    }
     return _jsonResponse(200, {'ok': true});
   }
 
@@ -987,6 +1123,9 @@ class FoodAidServer {
       );
 
     final donationId = current['donation_id'] as String?;
+    if (donationId != null && _hasNgoRejection(donationId, targetId)) {
+      throw const ApiFailure(409, 'This NGO already declined this donation.');
+    }
     database.transaction(() {
       if (donationId != null) {
         database.execute(
@@ -1013,8 +1152,8 @@ class FoodAidServer {
       );
       if (donationId != null) {
         database.execute(
-          '''UPDATE donations SET ngo_id = ?, ngo_name = ?, delivery_address = ?,
-             delivery_latitude = ?, delivery_longitude = ?, updated_at = ?
+          '''UPDATE donations SET ngo_id = ?, ngo_name = ?, status = 'pending',
+             delivery_address = ?, delivery_latitude = ?, delivery_longitude = ?, updated_at = ?
              WHERE id = ? AND status IN ('pending', 'accepted') ''',
           [
             target['id'],
@@ -1574,6 +1713,27 @@ class FoodAidServer {
     headers: {'content-type': 'application/json; charset=utf-8'},
   );
 
+  bool _hasNgoRejection(String donationId, String ngoId) =>
+      database.first(
+        'SELECT 1 AS rejected FROM donation_ngo_rejections WHERE donation_id = ? AND ngo_id = ?',
+        [donationId, ngoId],
+      ) !=
+      null;
+
+  void _recordNgoRejection(
+    String donationId,
+    String ngoId,
+    String reason,
+    String rejectedAt,
+  ) {
+    database.execute(
+      '''INSERT OR IGNORE INTO donation_ngo_rejections (
+        donation_id, ngo_id, reason, rejected_at
+      ) VALUES (?, ?, ?, ?)''',
+      [donationId, ngoId, reason, rejectedAt],
+    );
+  }
+
   void _notify(
     String userId,
     String title,
@@ -1600,16 +1760,24 @@ class FoodAidServer {
     );
   }
 
-  void _matchDonation(String donationId) {
+  bool _matchDonation(String donationId) {
     final donation = database.first('SELECT * FROM donations WHERE id = ?', [
       donationId,
     ]);
     if (donation == null ||
         donation['status'] != 'pending' ||
-        donation['ngo_id'] != null)
-      return;
+        donation['ngo_id'] != null ||
+        donation['selection_mode'] != 'system')
+      return false;
     final origin = _locationFromDonation(donation);
-    if (origin == null) return;
+    if (origin == null) return false;
+    final rejectedNgoIds = database
+        .select(
+          'SELECT ngo_id FROM donation_ngo_rejections WHERE donation_id = ?',
+          [donationId],
+        )
+        .map((row) => _string(row['ngo_id']))
+        .toSet();
     final now = _now();
     final emergencies = database.select(
       '''SELECT e.*, u.is_active AS ngo_active,
@@ -1623,15 +1791,18 @@ class FoodAidServer {
     final candidates =
         <({Map<String, Object?> request, double distance, int gap})>[];
     for (final emergency in emergencies) {
+      if (rejectedNgoIds.contains(_string(emergency['ngo_id']))) continue;
       if (!_mealTypesMatch(
         _string(donation['meal_type']),
         _string(emergency['meal_type']),
-      ))
+      )) {
         continue;
+      }
       final requestedFoodType = _string(emergency['food_type'] ?? 'any');
       if (requestedFoodType != 'any' &&
-          requestedFoodType != donation['food_type'])
+          requestedFoodType != donation['food_type']) {
         continue;
+      }
       final remaining =
           (_integer(emergency['quantity']) ?? 0) -
           (_integer(emergency['fulfilled_quantity']) ?? 0);
@@ -1661,8 +1832,9 @@ class FoodAidServer {
         _string(request['ngo_address']),
         _locationFromEmergency(request),
         emergencyId: _string(request['id']),
-      ))
-        return;
+      )) {
+        return true;
+      }
     }
 
     final ngos = database.select(
@@ -1671,6 +1843,7 @@ class FoodAidServer {
     );
     final nearby = <({Map<String, Object?> ngo, double distance})>[];
     for (final ngo in ngos) {
+      if (rejectedNgoIds.contains(_string(ngo['id']))) continue;
       final target = _locationFromRow(ngo);
       if (target == null) continue;
       final distance = _distanceKm(origin, target);
@@ -1685,9 +1858,11 @@ class FoodAidServer {
         _string(ngo['organization_name'] ?? ngo['name']),
         _string(ngo['address']),
         _locationFromRow(ngo),
-      ))
-        return;
+      )) {
+        return true;
+      }
     }
+    return false;
   }
 
   void _matchEmergencyRequest(String emergencyId) {
@@ -1710,7 +1885,7 @@ class FoodAidServer {
         (_integer(emergency['quantity']) ?? 0) -
         (_integer(emergency['fulfilled_quantity']) ?? 0);
     final donations = database.select(
-      '''SELECT * FROM donations WHERE status IN ('pending', 'accepted')
+      '''SELECT * FROM donations WHERE status = 'pending' AND selection_mode = 'system'
          AND ngo_id IS NULL AND emergency_request_id IS NULL AND expiry_date > ?
          ORDER BY created_at ASC''',
       [_now()],
@@ -1744,6 +1919,12 @@ class FoodAidServer {
       return distanceOrder == 0 ? a.gap.compareTo(b.gap) : distanceOrder;
     });
     for (final candidate in candidates) {
+      if (_hasNgoRejection(
+        _string(candidate.donation['id']),
+        _string(emergency['ngo_id']),
+      )) {
+        continue;
+      }
       if (_assignDonation(
         _string(candidate.donation['id']),
         _string(emergency['ngo_id']),
@@ -1782,6 +1963,8 @@ class FoodAidServer {
               (allowAccepted &&
                   donation['status'] == 'accepted' &&
                   donation['emergency_request_id'] == null)) ||
+          donation['selection_mode'] != 'system' ||
+          _hasNgoRejection(donationId, ngoId) ||
           _date(donation['expiry_date'])!.isBefore(DateTime.now().toUtc()))
         return;
       Map<String, Object?>? emergency;
@@ -1814,7 +1997,7 @@ class FoodAidServer {
                 (_number(emergency['radius_km']) ?? 30))
           return;
       }
-      if (donation['status'] == 'accepted' && donation['ngo_id'] != ngoId) {
+      if (donation['ngo_id'] != ngoId || donation['status'] == 'accepted') {
         database.execute(
           'DELETE FROM delivery_challenges WHERE donation_id = ?',
           [donationId],
@@ -1825,7 +2008,7 @@ class FoodAidServer {
       }
       final now = _now();
       database.execute(
-        '''UPDATE donations SET ngo_id = ?, ngo_name = ?, status = 'accepted',
+        '''UPDATE donations SET ngo_id = ?, ngo_name = ?, status = 'pending',
            delivery_address = ?, delivery_latitude = ?, delivery_longitude = ?,
            emergency_request_id = ?, updated_at = ? WHERE id = ?''',
         [
@@ -1861,16 +2044,16 @@ class FoodAidServer {
             donationId,
           ])?['donor_id'],
         ),
-        'Your donation has an NGO match',
-        'Deliver the food yourself to $ngoName. The NGO will confirm arrival with a code.',
-        'donation_match',
+        'An NGO was selected for your donation',
+        'Your offer is with $ngoName and is waiting for the NGO to approve it.',
+        'donation_offer',
         donationId: donationId,
       );
       _notify(
         ngoId,
-        'A food donation was matched to your association',
-        'The donor will bring the food to your address. You can view the match in the dashboard.',
-        'donation_match',
+        'A donor offered food to your association',
+        'Review this offer and approve it before arranging delivery.',
+        'donation_offer',
         donationId: donationId,
       );
     }
@@ -1979,6 +2162,14 @@ class FoodAidServer {
     'donorType': row['donor_type'],
     'ngoId': row['ngo_id'],
     'ngoName': row['ngo_name'],
+    'selectionMode': row['selection_mode'] ?? 'donor',
+    'rejectedNgoIds': database
+        .select(
+          'SELECT ngo_id FROM donation_ngo_rejections WHERE donation_id = ? ORDER BY rejected_at',
+          [row['id']],
+        )
+        .map((rejection) => rejection['ngo_id'])
+        .toList(),
     'title': row['title'],
     'description': row['description'] ?? '',
     'foodType': row['food_type'],
